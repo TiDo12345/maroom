@@ -51,7 +51,7 @@ if ($SetupOnly) {
     Write-Step 'Using the existing Maroom.exe'
 } else {
     Write-Step 'Compiling Maroom.exe'
-    Assert-Compiled (& $csc /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$app" (Join-Path $PSScriptRoot 'Maroom.cs') (Join-Path $PSScriptRoot 'Container.cs') 2>&1)
+    Assert-Compiled (& $csc /nologo /target:winexe /platform:x64 /optimize+ /highentropyva+ "/win32icon:$icon" "/out:$app" (Join-Path $PSScriptRoot 'Maroom.cs') (Join-Path $PSScriptRoot 'Container.cs') 2>&1)
 }
 $version = (Get-Item $app).VersionInfo.FileVersion
 
@@ -63,7 +63,7 @@ Write-Step "Building Maroom-Setup.exe $version"
 [assembly: System.Reflection.AssemblyVersion("$version")]
 [assembly: System.Reflection.AssemblyFileVersion("$version")]
 "@ | ForEach-Object { [IO.File]::WriteAllText($versionCs, $_, [Text.UTF8Encoding]::new($true)) }
-Assert-Compiled (& $csc /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$app,Maroom.exe" (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'Container.cs') $versionCs 2>&1)
+Assert-Compiled (& $csc /nologo /target:winexe /platform:x64 /optimize+ /highentropyva+ "/win32icon:$icon" "/out:$setup" "/resource:$app,Maroom.exe" (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'Container.cs') $versionCs 2>&1)
 
 if ($NoInstall) {
     Write-Host "Done: Maroom $version built (not installed). Setup: $setup" -ForegroundColor Green

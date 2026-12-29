@@ -22,6 +22,7 @@
 // Build: see build.ps1 (csc with /resource:Maroom.exe,Maroom.exe and SetupVersion.cs)
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -153,7 +154,7 @@ static class Setup
             try
             {
                 if (hadOld && File.Exists(Backup) && (!File.Exists(Exe) || new FileInfo(Exe).Length != program.Length)) { File.Copy(Backup, Exe, true); PrepareForOldVersion(); }
-                if (File.Exists(Exe) && Process.GetProcessesByName("Maroom").Length == 0) Process.Start(Exe);
+                if (File.Exists(Exe) && RunningMaroom().Length == 0) Process.Start(Exe);
             }
             catch (Exception ex2) { Log("Rollback failed: " + ex2.Message); }
             throw;
@@ -176,7 +177,7 @@ static class Setup
         }
 
         Process.Start(Exe);
-        if (!WaitUntil(delegate { return Process.GetProcessesByName("Maroom").Length > 0; }, 5000))
+        if (!WaitUntil(delegate { return RunningMaroom().Length > 0; }, 5000))
         {
             Log("New version does not start, restoring the old one");
             if (File.Exists(Backup)) { File.Copy(Backup, Exe, true); PrepareForOldVersion(); Process.Start(Exe); }
@@ -249,7 +250,7 @@ static class Setup
         Log("Uninstall");
 
         // 1. Put desktop 1 back into the desktop folder
-        if (Process.GetProcessesByName("Maroom").Length > 0) StopMaroom(true);
+        if (RunningMaroom().Length > 0) StopMaroom(true);
         else if (ReadState() != "0" && File.Exists(Exe))
         {
             // Maroom is not running but desktop 2 is still in the desktop folder: start it briefly and let it reset
@@ -300,7 +301,7 @@ static class Setup
         // Remove the temporary copy of itself
         if (fromTemp)
         {
-            ProcessStartInfo p = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 > nul & del \"" + self + "\"");
+            ProcessStartInfo p = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c ping 127.0.0.1 -n 3 > nul & del \"" + self + "\"");
             p.CreateNoWindow = true;
             p.WindowStyle = ProcessWindowStyle.Hidden;
             Process.Start(p);
@@ -350,10 +351,23 @@ static class Setup
 
     // ================= Helpers =================
 
+    // Maroom processes of this sign-in session only. Another signed-in user's Maroom (fast user switching,
+    // remote desktop) is none of this setup's business and could not be waited for or stopped anyway.
+    static Process[] RunningMaroom()
+    {
+        int session = Process.GetCurrentProcess().SessionId;
+        List<Process> own = new List<Process>();
+        foreach (Process p in Process.GetProcessesByName("Maroom"))
+        {
+            try { if (p.SessionId == session) own.Add(p); } catch { }
+        }
+        return own.ToArray();
+    }
+
     // resetToDesktop1 = true: Maroom puts desktop 1 back and exits (uninstall)
     static void StopMaroom(bool resetToDesktop1)
     {
-        Process[] running = Process.GetProcessesByName("Maroom");
+        Process[] running = RunningMaroom();
         if (running.Length == 0) return;
         EventWaitHandle h;
         if ((EventWaitHandle.TryOpenExisting(resetToDesktop1 ? "Maroom_Reset" : "Maroom_Stop", out h)
