@@ -83,6 +83,19 @@ static class Program
             try { fresh = m.WaitOne(15000); } catch (AbandonedMutexException) { fresh = true; }
         }
         if (!fresh) return;
+        // An unreadable state.txt (e.g. empty after a power failure) must not be taken for "set 1 is loaded"
+        string stateProblem = MaroomApp.Journal.Repair();
+        if (stateProblem != null)
+        {
+            MaroomApp.Log("state.txt is damaged and could not be repaired (" + stateProblem + "), not starting to protect the icon sets");
+            MessageBox.Show(L10n.T(
+                "Maroom: state.txt ist beschädigt, und es lässt sich nicht sicher feststellen, welcher Symbolsatz im Desktop-Ordner liegt (" + stateProblem + "). Maroom startet nicht, um deine Desktop-Symbole zu schützen.\n\n" +
+                "Trage in state.txt eine 0 ein, wenn die Symbole von Desktop 1 im Desktop-Ordner liegen, sonst eine 1, und starte Maroom erneut.\n\n%LOCALAPPDATA%\\Maroom",
+                "Maroom: state.txt is damaged, and it cannot be determined safely which icon set is in the desktop folder (" + stateProblem + "). Maroom does not start, to protect your desktop icons.\n\n" +
+                "Write 0 into state.txt if the icons of desktop 1 are in the desktop folder, otherwise 1, and start Maroom again.\n\n%LOCALAPPDATA%\\Maroom"),
+                "Maroom", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
         // Start and every regular end are logged, so a Maroom that is suddenly gone without a log entry
         // was killed from outside (e.g. together with the process tree it was started from).
         MaroomApp.Log("Start " + Application.ProductVersion + (args.Length > 0 ? " " + string.Join(" ", args) : ""));
@@ -146,6 +159,19 @@ class MaroomApp : ApplicationContext
         return string.IsNullOrEmpty(parent) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : parent;
     }
     const int DesktopCount = 2;
+
+    // The OneDrive folder that contains the desktop folder (folder backup), otherwise null.
+    static string OneDriveRoot()
+    {
+        foreach (string name in new string[] { "OneDrive", "OneDriveConsumer", "OneDriveCommercial" })
+        {
+            string root = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrEmpty(root)) continue;
+            root = root.TrimEnd('\\') + "\\";
+            if ((DesktopDir + "\\").StartsWith(root, StringComparison.OrdinalIgnoreCase)) return root.TrimEnd('\\');
+        }
+        return null;
+    }
     static readonly string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Maroom");
     static readonly string StateFile = Path.Combine(DataDir, "state.txt");
     static readonly string PendingFile = Path.Combine(DataDir, "pending.txt");
@@ -191,7 +217,7 @@ class MaroomApp : ApplicationContext
             menu.Items.Add("Desktop " + (i + 1), null, delegate { SwitchTo(target); });
         }
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(L10n.T("Desktop-Ordner öffnen", "Open desktop folder"), null, delegate { Process.Start("explorer.exe", "\"" + DesktopDir + "\""); });
+        menu.Items.Add(L10n.T("Desktop-Ordner öffnen", "Open desktop folder"), null, delegate { Process.Start(FileUtil.ExplorerExe, "\"" + DesktopDir + "\""); });
         menu.Items.Add(L10n.T("Positionen jetzt speichern", "Save icon positions now"), null, delegate { lock (swapLock) SavePositions(loadedSet, true); });
         // Own window instead of Notepad: the Store Notepad cannot find the path and reopens old tabs
         menu.Items.Add(L10n.T("Protokoll anzeigen", "Show log"), null, delegate { LogWindow.Display(LogFile); });
@@ -235,6 +261,21 @@ class MaroomApp : ApplicationContext
         };
         SetTrayIcon(loadedSet);
         tray.Visible = true;
+
+        // With OneDrive folder backup the desktop folder and both storage folders are synchronized. A second
+        // PC on the same account would receive every swap without knowing about it (its own state.txt).
+        string oneDrive = OneDriveRoot();
+        if (oneDrive != null)
+        {
+            Log("Desktop folder is inside OneDrive (" + oneDrive + "): every swap is synchronized, do not run Maroom on a second PC with this account");
+            if (ReadSetting("onedrivewarned", "0") != "1")
+            {
+                WriteSetting("onedrivewarned", "1");
+                tray.ShowBalloonTip(15000, "Maroom", L10n.T(
+                    "Dein Desktop-Ordner liegt in OneDrive. Jeder Wechsel wird synchronisiert. Nutze Maroom mit diesem Konto nur auf einem PC, sonst geraten die Symbolsätze durcheinander.",
+                    "Your desktop folder is inside OneDrive. Every switch is synchronized. Use Maroom on only one PC with this account, otherwise the icon sets get mixed up."), ToolTipIcon.Warning);
+            }
+        }
 
         EnsureDesktops();
 
@@ -327,6 +368,8 @@ class MaroomApp : ApplicationContext
     {
         int cur = CurrentDesktop();
         if (cur < 0 || target == cur) return;
+        // The target desktop does not exist (e.g. removed in Task View): the icons would swap and swap back
+        if (target >= Math.Max(1, DesktopIds().Count)) return;
         // Start the swap immediately, not only when Windows reports the switch (~600 ms later).
         // If the switch fails, the worker loop reconciles with the real desktop afterwards.
         preempted = target;
@@ -721,8 +764,21 @@ class MaroomApp : ApplicationContext
             Log("Positions of desktop " + (setIndex + 1) + " not saved: looks like a default layout (" + l.Count + " icons)");
             return;
         }
+        // Two icons can show the same name (e.g. "Report.docx" and "Report.pdf" with hidden extensions).
+        // The name cannot tell them apart, so their positions are neither saved nor applied.
+        Dictionary<string, int> shown = new Dictionary<string, int>();
+        foreach (KeyValuePair<string, Native.POINT> e in l)
+        {
+            int c;
+            shown.TryGetValue(e.Key, out c);
+            shown[e.Key] = c + 1;
+        }
         Dictionary<string, Native.POINT> d = LoadPositions(setIndex);
-        foreach (KeyValuePair<string, Native.POINT> e in l) d[e.Key] = e.Value;
+        foreach (KeyValuePair<string, Native.POINT> e in l)
+        {
+            if (shown[e.Key] > 1) d.Remove(e.Key);
+            else d[e.Key] = e.Value;
+        }
         StringBuilder sb = new StringBuilder();
         foreach (KeyValuePair<string, Native.POINT> e in d)
             sb.Append(e.Value.x).Append('\t').Append(e.Value.y).Append('\t').Append(e.Key).Append("\r\n");
@@ -926,6 +982,8 @@ class MaroomApp : ApplicationContext
         sb.AppendLine("  Desktop:    " + DesktopDir + "  (" + CountEntries(DesktopDir) + L10n.T(" Einträge)", " items)"));
         for (int i = 0; i < StorageDirs.Length; i++)
             sb.AppendLine(L10n.T("  Ablage ", "  Storage ") + (i + 1) + ":  " + StorageDirs[i] + "  (" + CountEntries(StorageDirs[i]) + L10n.T(" Einträge)", " items)"));
+        if (OneDriveRoot() != null)
+            sb.AppendLine(L10n.T("  Achtung: Diese Ordner liegen in OneDrive. Maroom mit diesem Konto nur auf einem PC nutzen.", "  Note: these folders are inside OneDrive. Use Maroom on only one PC with this account."));
         sb.AppendLine();
         sb.Append(L10n.T("Gemerkte Positionen:", "Saved positions:"));
         for (int i = 0; i < DesktopCount; i++) sb.Append("  Desktop " + (i + 1) + ": " + LoadPositions(i).Count);
@@ -1021,19 +1079,57 @@ class MaroomApp : ApplicationContext
             try
             {
                 if (!File.Exists(StateFile)) return e;
-                string[] t = File.ReadAllText(StateFile).Trim().Split(' ');
-                int a, b, c;
-                if (t.Length == 1 && int.TryParse(t[0], out a) && a >= 0 && a < DesktopCount) { e.Done = a; return e; }
-                if (t.Length == 3 && int.TryParse(t[0], out a) && int.TryParse(t[1], out b) && int.TryParse(t[2], out c)
-                    && (a == 1 || a == 2) && b >= 0 && b < DesktopCount && c >= 0 && c < DesktopCount)
-                {
-                    e.Phase = a; e.From = b; e.To = c; e.Done = b;
-                    return e;
-                }
-                Log("state.txt unknown: " + string.Join(" ", t));
+                string text = File.ReadAllText(StateFile);
+                if (TryParse(text, out e)) return e;
+                Log("state.txt unknown: " + text.Trim());
             }
             catch (Exception ex) { Log("state.txt unreadable: " + ex.Message); }
-            return e;
+            return new Entry();
+        }
+
+        static bool TryParse(string text, out Entry e)
+        {
+            e = new Entry();
+            string[] t = text.Trim().Split(' ');
+            int a, b, c;
+            if (t.Length == 1 && int.TryParse(t[0], out a) && a >= 0 && a < DesktopCount) { e.Done = a; return true; }
+            if (t.Length == 3 && int.TryParse(t[0], out a) && int.TryParse(t[1], out b) && int.TryParse(t[2], out c)
+                && (a == 1 || a == 2) && b >= 0 && b < DesktopCount && c >= 0 && c < DesktopCount)
+            {
+                e.Phase = a; e.From = b; e.To = c; e.Done = b;
+                return true;
+            }
+            return false;
+        }
+
+        // Called once at start. state.txt can be unreadable after a power failure or a disk problem; Read() would
+        // then report set 1 as loaded, and the next swap would sort the icons into the wrong storage folder.
+        // The storage folders tell which set is loaded: the loaded set's own storage is empty.
+        // Returns null if state.txt is fine or was repaired, otherwise what is wrong (Maroom must not start then).
+        public static string Repair()
+        {
+            string text = null, error = null;
+            for (int attempt = 0; attempt < 5 && text == null; attempt++)
+            {
+                try
+                {
+                    if (!File.Exists(StateFile)) return null;
+                    text = File.ReadAllText(StateFile);
+                }
+                catch (Exception ex) { error = ex.Message; Thread.Sleep(200); }
+            }
+            if (text == null) return error ?? "unreadable";
+            Entry e;
+            if (TryParse(text, out e)) return null;
+            int n1 = CountEntries(StorageDirs[0]), n2 = CountEntries(StorageDirs[1]);
+            int loaded;
+            if (n1 == 0 && n2 >= 0) loaded = 0;        // nothing of desktop 1 is stored away: it is in the desktop folder
+            else if (n2 == 0 && n1 > 0) loaded = 1;
+            else return "\"Desktop 1\": " + n1 + ", \"Desktop 2\": " + n2;
+            try { Done(loaded); }
+            catch (Exception ex) { return ex.Message; }
+            Log("state.txt was damaged (" + text.Trim().Length + " characters), repaired from the storage folders: set " + (loaded + 1) + " is loaded");
+            return null;
         }
 
         public static void Write(int phase, int old, int target) { FileUtil.WriteAtomic(StateFile, phase + " " + old + " " + target); }
@@ -1043,11 +1139,21 @@ class MaroomApp : ApplicationContext
 
 static class FileUtil
 {
+    // Full path, so that no "explorer.exe" from the working directory or the search path can be started instead.
+    public static readonly string ExplorerExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+
     // Writes to a temporary file first and then replaces; never a half-written file.
+    // The content is flushed to the disk before the rename, otherwise a power failure right after it
+    // can leave the renamed file empty.
     public static void WriteAtomic(string filePath, string inhalt)
     {
         string tmp = filePath + ".tmp";
-        File.WriteAllText(tmp, inhalt, new UTF8Encoding(false));
+        byte[] bytes = new UTF8Encoding(false).GetBytes(inhalt);
+        using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(true);
+        }
         if (File.Exists(filePath)) File.Replace(tmp, filePath, null);
         else File.Move(tmp, filePath);
     }
@@ -1338,11 +1444,23 @@ static class DesktopIcons
         WithRemoteMemory(delegate (IntPtr lv, IntPtr hp, IntPtr mem) {
             long n = Send(lv, LVM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero);
             IntPtr x;
+            // Names shown by more than one icon are ambiguous (see SavePositions): leave those to Explorer
+            List<string> names = new List<string>();
+            Dictionary<string, int> shown = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)
             {
-                string s = Text(lv, hp, mem, i);
+                string name = Text(lv, hp, mem, i);
+                names.Add(name);
+                if (name == null) continue;
+                int c;
+                shown.TryGetValue(name, out c);
+                shown[name] = c + 1;
+            }
+            for (int i = 0; i < names.Count; i++)
+            {
+                string s = names[i];
                 Native.POINT p;
-                if (s == null || !wanted.TryGetValue(s, out p)) continue;
+                if (s == null || shown[s] > 1 || !wanted.TryGetValue(s, out p)) continue;
                 if (check && !visible.Contains(p.x, p.y)) { skipped++; continue; }
                 // already in place? (LVM_GETITEMPOSITION)
                 byte[] cur = new byte[8];
@@ -1693,7 +1811,17 @@ class WindowMenu
         IntPtr sys = Native.GetSystemMenu(h, false);
         if (sys == IntPtr.Zero) return;
         RemoveDexpotLeftovers(sys);
-        if (Position(sys) >= 0) return;
+        int existing = Position(sys);
+        if (existing >= 0)
+        {
+            if (patched.ContainsKey(h)) return;
+            // Left over from a Maroom instance that crashed or was killed: its submenu died with that process
+            // and the entry no longer opens. Remove it (and a separator that becomes doubled) and add it again.
+            Native.RemoveMenu(sys, (uint)existing, MF_BYPOSITION);
+            bool sepBefore = existing > 0 && (Native.GetMenuState(sys, (uint)(existing - 1), MF_BYPOSITION) & MF_SEPARATOR) != 0;
+            bool sepAfter = existing < Native.GetMenuItemCount(sys) && (Native.GetMenuState(sys, (uint)existing, MF_BYPOSITION) & MF_SEPARATOR) != 0;
+            if (sepBefore && sepAfter) Native.DeleteMenu(sys, (uint)existing, MF_BYPOSITION);
+        }
 
         IntPtr popup = Native.CreatePopupMenu();
         for (int i = 0; i < count; i++)
@@ -1956,8 +2084,8 @@ class LogWindow : Form
         bar.Controls.Add(MakeButton(L10n.T("Aktualisieren", "Refresh"), delegate { Reload(); }));
         bar.Controls.Add(MakeButton(L10n.T("Kopieren", "Copy"), delegate { if (text.TextLength > 0) Clipboard.SetText(text.Text); }));
         bar.Controls.Add(MakeButton(L10n.T("Ordner öffnen", "Open folder"), delegate {
-            if (File.Exists(file)) Process.Start("explorer.exe", "/select,\"" + file + "\"");
-            else Process.Start("explorer.exe", "\"" + Path.GetDirectoryName(file) + "\"");
+            if (File.Exists(file)) Process.Start(FileUtil.ExplorerExe, "/select,\"" + file + "\"");
+            else Process.Start(FileUtil.ExplorerExe, "\"" + Path.GetDirectoryName(file) + "\"");
         }));
         bar.Controls.Add(MakeButton(L10n.T("Leeren", "Clear"), delegate {
             if (MessageBox.Show(this, L10n.T("Protokoll wirklich leeren?", "Really clear the log?"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;

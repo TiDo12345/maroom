@@ -58,6 +58,8 @@ Windows hat nur einen Desktop-Ordner für alle virtuellen Desktops. Maroom tausc
 
 - Die Ordner `Desktop 1` und `Desktop 2` bitte nicht von Hand ändern. Sie enthalten die Symbole des jeweils anderen Desktops.
 - Der Papierkorb und Verknüpfungen aus dem öffentlichen Desktop erscheinen auf beiden Desktops.
+- Liegt dein Desktop in OneDrive (Ordnersicherung), werden auch `Desktop 1` und `Desktop 2` synchronisiert. Nutze Maroom mit diesem Konto dann nur auf einem PC, sonst geraten die Symbolsätze durcheinander. Maroom weist beim Start darauf hin.
+- Zeigen zwei Symbole denselben Namen (z. B. `Bericht.docx` und `Bericht.pdf` bei ausgeblendeten Dateiendungen), merkt sich Maroom ihre Positionen nicht.
 - Geöffnete und gesperrte Dateien bleiben liegen und werden beim nächsten Wechsel richtig einsortiert.
 - Sortierst du Symbole bewusst (z. B. „Sortieren nach Name“), wähle danach im Tray-Menü **Positionen jetzt speichern**.
 - Bei der Deinstallation legt Maroom die Symbole von Desktop 1 zurück in den Desktop-Ordner. Der Ordner `Desktop 2` wird nie gelöscht.

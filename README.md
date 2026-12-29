@@ -52,6 +52,8 @@ Windows has only one desktop folder for all virtual desktops, so Maroom swaps it
 
 - Do not edit the `Desktop 1` / `Desktop 2` folders by hand: they hold the other desktop's icons.
 - The Recycle Bin and shortcuts from the public desktop appear on both desktops.
+- If your desktop is inside OneDrive (folder backup), `Desktop 1` and `Desktop 2` are synchronized as well. Use Maroom on only one PC with that account, otherwise the icon sets get mixed up. Maroom points this out at startup.
+- If two icons show the same name (e.g. `Report.docx` and `Report.pdf` with hidden file extensions), Maroom does not remember their positions.
 - Files that are open and locked stay where they are and are sorted correctly on the next switch.
 - If you deliberately sort your icons (e.g. "Sort by name"), use **Save icon positions now** in the tray menu afterwards.
 - On uninstall, Maroom puts the icons of desktop 1 back into the desktop folder. The `Desktop 2` folder is never deleted.

@@ -19,8 +19,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90   # SignPath release signing waits for a manual approval
     permissions:
-      contents: write   # create the release and upload the setup
-      actions: read     # SignPath reads the job details and downloads the unsigned artifacts
+      contents: write       # create the release and upload the setup
+      actions: read         # SignPath reads the job details and downloads the unsigned artifacts
+      id-token: write       # build provenance attestation (Sigstore)
+      attestations: write   # store the attestation in this repository
     env:
       SIGNPATH_PROJECT: maroom
       SIGNPATH_POLICY: release-signing
@@ -111,6 +113,13 @@ jobs:
           # LF line ending, so `sha256sum -c` also works on Linux and in Git Bash
           [IO.File]::WriteAllText("$PWD\dist\Maroom-Setup.exe.sha256", "$hash  Maroom-Setup.exe`n")
           Get-Content dist\Maroom-Setup.exe.sha256
+
+      # Proves that this exact file was built by this workflow from this commit, independent of the
+      # checksum file next to it. Verify with: gh attestation verify Maroom-Setup.exe --repo TiDo12345/maroom
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/Maroom-Setup.exe
 
       - name: Create release
         shell: powershell
